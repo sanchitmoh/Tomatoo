@@ -4,3 +4,7 @@ build/
 test-output.txt
 *.log
 .env
+
+# Documentation and planning files (non-implementation)
+*.md
+!README.md
