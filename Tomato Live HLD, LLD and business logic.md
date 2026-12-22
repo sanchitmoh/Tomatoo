@@ -147,6 +147,24 @@ Assumptions (mine, adjust if you know better): 15% of daily orders land in the p
 - Orders and offers need no partitioning in year one. Offers older than 90 days move to an archive table by a nightly job.
 - First bottleneck at 10× growth: SSE connections per instance (44k) and pub/sub fan-out. Fix: a separate tracking deployment and a second Redis. Postgres (750 tps) is still comfortable.
 
+### Caching strategy
+
+The rule: Postgres is the only source of truth, and nothing that decides an assignment, a payment or a status is ever served from a cache. At 5 orders/s there is no read pressure that would justify the staleness risk, so the design caches very little, and every cached item has a stated way to end.
+
+| Item | Where | Strategy | How it stays correct |
+| --- | --- | --- | --- |
+| Rider position and last ping | Redis GEO set and sorted set | not a cache: the primary store for data that is discarded | overwritten every ping; removed by the 60 s offline sweep |
+| Rider’s active-order set | Redis set | derived from `orders`, write-through after commit | sentinel member, 24 h TTL refreshed on ping, rebuilt from Postgres if missing, terminal orders skipped (section 9) |
+| Latest track event per order | Redis string, 2 h TTL | write-through on every event, read once when a stream connects | each event overwrites it; expires after the order ends |
+| Restaurant coordinates | in-process Caffeine, 5 min TTL, 10k entries | read-through, used only to snapshot pickup coordinates at order creation | the snapshot is stored on the order, so a stale entry can never change an existing order |
+| JWT validity | none | signature check takes microseconds, no lookup | nothing to invalidate |
+| `GET /api/orders/{id}` | none | a primary-key read is about 1 ms; ETA is read from `track:last` | callers always see their own writes |
+| Idempotent replays | none | the `idempotency_keys` table is the record, not a cache | unique key |
+| Support answers | none | answers must reflect live status | rebuilt from tools on every call |
+| Rate-limit buckets | Redis | state, not a cache | refill by time |
+
+If a restaurant menu or listing endpoint is added later, that is where a cache belongs: an HTTP or CDN cache with a short TTL and a version in the key, invalidated when the restaurant edits its menu. Order and rider data would still not be cached.
+
 ## 5. Data model (low-level design)
 
 The schema carries the invariants from section 2. The three constraints that matter most are marked `-- INVARIANT`. Ids are UUIDs; rider and restaurant ids equal their user ids so the eval hook returns one id per actor.
@@ -306,6 +324,7 @@ Every status change goes through one method, `OrderStateMachine.transition(order
 + PLACED → CANCELLED
 + ACCEPTED → CANCELLED
 + READY → CANCELLED
++ PICKED\_UP → CANCELLED: admin only
 
 The label above each state names who may move an order into it.
 
@@ -340,7 +359,7 @@ The key is scoped to the customer, so two customers can reuse the same string. K
 3. If `|now - t| > 300 s`: 401 `STALE_WEBHOOK`. This defeats replay of a captured, validly signed request.
 4. Compute `HMAC_SHA256(secret, t + "." + rawBody)` and compare with a constant-time equality. Mismatch: 401 `BAD_SIGNATURE`. Accept several `v1` values so the secret can rotate.
 5. In one transaction: insert `event_id` into `payment_events` with `ON CONFLICT DO NOTHING`. Zero rows means already processed: return 200 `{duplicate: true}` and change nothing.
-6. Lock the order. If `amount` differs from `total`, write a `PAYMENT_MISMATCH` history row, leave the order unpaid, return 200 `{processed: false}` and raise an ops alert. If the order was cancelled, set `REFUND_PENDING`. If it is already PAID, this is a second charge under a different event id: change nothing, record IGNORED and raise a duplicate\_charge alert so ops can refund it. Otherwise set `payment_status = PAID`.
+6. Lock the order. If no row is found, set the event’s outcome to UNKNOWN\_ORDER, return 200 {processed: false} and raise an alert. If `amount` differs from `total`, write a `PAYMENT_MISMATCH` history row, leave the order unpaid, return 200 `{processed: false}` and raise an ops alert. If the order was cancelled, set `REFUND_PENDING`. If it is already PAID, this is a second charge under a different event id: change nothing, record IGNORED and raise a duplicate\_charge alert so ops can refund it. Otherwise set `payment_status = PAID`.
 
 Because the event row and the order update share a transaction, a crash mid-way leaves no half-processed event, and the provider’s retry succeeds. The same transaction moves the event row’s outcome from RECEIVED to PAID, AMOUNT\_MISMATCH, REFUND\_PENDING, UNKNOWN\_ORDER or IGNORED, so ops can query exactly what happened to every event. The secret comes from `WEBHOOK_SECRET` and is never logged.
 
@@ -364,7 +383,7 @@ INSERT INTO offers (id, order_id, rider_id, expires_at, distance_m)
   VALUES (:id, :order, :rider, now() + interval '30 seconds', :dist);
 ```
 
-6. Commit, mark the job DONE, publish `new_offer` to `rider:{id}:feed`.
+6. Mark the job DONE inside the transaction and commit; only then publish `new_offer` to `rider:{id}:feed`.
 7. **No candidate**: keep the job QUEUED with `run_at = now() + min(2^attempt, 10) s`. After 20 attempts raise an ops alert (`order_unassigned`), then keep retrying every 30 s. An order is never silently dropped.
 
 ### Accept
@@ -379,7 +398,7 @@ UPDATE orders SET rider_id = :rider, assigned_at = now()
   WHERE id = :order AND status = 'READY' AND rider_id IS NULL;                    -- 0 rows: rollback, 409
 ```
 
-The accepted offer keeps the rider’s slot until the order is delivered or cancelled, so accepting never changes the slot count and needs no rider lock.
+The accepted offer keeps the rider’s slot until the order is delivered or cancelled, so accepting never changes the slot count and needs no rider lock. After commit, one hook calls ActiveOrderIndex.add(riderId, orderId) and TrackBus.publish(...) and sends the rider feed notice.
 
 ### Ending an offer frees the slot exactly once
 
@@ -401,7 +420,7 @@ freed AS (
   FROM (SELECT rider_id, count(*) n FROM expired GROUP BY rider_id) c WHERE r.id = c.rider_id)
 INSERT INTO dispatch_jobs (order_id) SELECT DISTINCT order_id FROM expired
   ON CONFLICT (order_id) WHERE status='QUEUED' DO NOTHING;
-SELECT pg_notify('dispatch', '');   -- wake the workers now; delivered at commit
+SELECT pg_notify('dispatch', '');   -- only when this tick expired at least one offer (rows > 0); delivered at commit
 ```
 
 One statement: offers expire, slots return and the next dispatch is queued atomically. Only one instance sweeps at a time (an advisory lock), so bulk rider updates never interleave. SKIP LOCKED steps around any offer that an accept or decline holds at that moment; the next tick picks it up if it is still pending.
