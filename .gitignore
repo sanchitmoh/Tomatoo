@@ -1,1 +1,6 @@
 .agents
+.gradle/
+build/
+test-output.txt
+*.log
+.env
