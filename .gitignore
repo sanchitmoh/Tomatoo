@@ -8,3 +8,12 @@ test-output.txt
 # Documentation and planning files (non-implementation)
 *.md
 !README.md
+
+# IDE and editor configurations
+.claude/
+.cursor/
+.opencode.json
+.mcp.json
+
+# Included Rules file
+.clinerules
