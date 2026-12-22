@@ -1,0 +1,11 @@
+version: 2
+
+# Ignore local development credentials that are not used in production
+# and are clearly marked as dev-only
+paths-ignore:
+  - docker-compose.yml  # Contains tomato_local_dev_only password for local development only
+
+# Specific matches to ignore
+matches-ignore:
+  - name: Generic Password
+    match: tomato_local_dev_only
