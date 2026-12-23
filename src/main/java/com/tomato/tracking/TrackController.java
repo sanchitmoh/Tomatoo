@@ -119,7 +119,6 @@ public class TrackController {
     }
 
     private Optional<TrackEvent.RiderSnapshot> getRiderPosition(UUID riderId) {
-        // Delegate to trackBus or inline here - for simplicity, inline a minimal version
-        return Optional.empty(); // snapshot without rider position is acceptable
+        return trackBus.getRiderPosition(riderId);
     }
 }

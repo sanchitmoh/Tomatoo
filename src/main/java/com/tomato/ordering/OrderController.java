@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.tomato.common.AuthenticatedActor;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -59,5 +60,5 @@ public class OrderController {
         return orderService.transition(id, req.status(), req.reason(), actor);
     }
 
-    public record StatusChangeRequest(@NotNull OrderStatus status, String reason) {}
+    public record StatusChangeRequest(@NotNull OrderStatus status, @Size(max = 500) String reason) {}
 }

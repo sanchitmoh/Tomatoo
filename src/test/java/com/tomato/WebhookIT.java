@@ -98,8 +98,16 @@ class WebhookIT extends IntegrationTestBase {
         assertThat(refund.getBody()).contains("REFUND_PENDING");
         assertThat(paymentStatusOf(cancelledOrderId)).isEqualTo("REFUND_PENDING");
 
-        // 9. Verify webhook_total Prometheus counters incremented & secret never leaked
-        String metrics = rest.getForEntity("/actuator/prometheus", String.class).getBody();
+        // 9. Verify webhook_total Prometheus counters incremented (admin-authenticated) & secret never leaked
+        var admin = createAdmin(jdbc, jwt);
+        HttpHeaders ah = new HttpHeaders();
+        ah.setBearerAuth(admin.token());
+        String metrics = rest.exchange(
+                "/actuator/prometheus",
+                org.springframework.http.HttpMethod.GET,
+                new HttpEntity<>(ah),
+                String.class
+        ).getBody();
         assertThat(metrics).contains("webhook_total");
         assertThat(metrics).doesNotContain(WEBHOOK_SECRET);
     }

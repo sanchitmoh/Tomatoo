@@ -4,3 +4,22 @@ build/
 test-output.txt
 *.log
 .env
+
+# Documentation and planning files (non-implementation)
+*.md
+!README.md
+!.env.example
+
+# IDE and editor configurations
+.claude/
+.cursor/
+.cursorrules
+.windsurfrules
+.opencode.json
+.mcp.json
+
+# Code review graph cache
+.code-review-graph/
+
+# Included Rules file
+.clinerules

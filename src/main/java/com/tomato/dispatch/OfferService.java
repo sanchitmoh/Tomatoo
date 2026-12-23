@@ -79,7 +79,8 @@ public class OfferService {
         }
         OfferMeta meta = metas.getFirst();
         if (!meta.riderId().equals(riderId)) {
-            throw new TomatoException(ErrorCode.FORBIDDEN, "Offer belongs to another rider");
+            // Return 404 for offers owned by another rider so offer IDs cannot be probed.
+            throw new TomatoException(ErrorCode.NOT_FOUND, "Offer not found");
         }
 
         // Lock order row first.

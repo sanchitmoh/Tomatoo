@@ -36,6 +36,8 @@ class DispatchRadiusAndCooldownIT extends IntegrationTestBase {
 
     @Test
     void searchesAt5kmAfter20sFromReadyAtEvenWhenJobAttemptIsZero() {
+        // Ensure non-surge baseline so initial search radius is 3 km (not widened to 5 km by leftover READY orders).
+        jdbc.update("UPDATE orders SET status = 'CANCELLED' WHERE status = 'READY' AND rider_id IS NULL");
         var customer = createCustomer(jdbc, jwt);
         var restaurant = createRestaurant(jdbc, jwt, 19.0760, 72.8777);
         // ~4.0 km north of restaurant (outside 3 km, inside 5 km)

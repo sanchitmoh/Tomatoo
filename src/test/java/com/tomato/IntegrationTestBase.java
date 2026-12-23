@@ -15,7 +15,11 @@ import org.springframework.test.context.TestPropertySource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@TestPropertySource(properties = "tomato.dispatch.schedulers-enabled=false")
+@TestPropertySource(properties = {
+        "tomato.dispatch.schedulers-enabled=false",
+        "tomato.rate-limit.enabled=false",
+        "tomato.ordering.allow-client-prices=true"
+})
 public abstract class IntegrationTestBase {
 
     static final String TEST_JWT_SECRET = "test-jwt-secret-key-must-be-at-least-32-bytes-long!!";

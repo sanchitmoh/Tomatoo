@@ -16,16 +16,32 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final IdGenerator ids;
+    private final String dummyHash;
 
     public AuthService(JdbcTemplate jdbc, PasswordEncoder passwordEncoder, JwtService jwtService, IdGenerator ids) {
         this.jdbc = jdbc;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.ids = ids;
+        this.dummyHash = passwordEncoder.encode("timing-equalization-dummy-value");
     }
 
     @Transactional
     public AuthResult signup(String rawEmail, String password, String name, Role role, Double lat, Double lng) {
+        if (role == Role.ADMIN) {
+            throw new TomatoException(ErrorCode.FORBIDDEN, "Cannot self-register as admin");
+        }
+        if (role == Role.RESTAURANT) {
+            double rLat = lat != null ? lat : 19.0760;
+            double rLng = lng != null ? lng : 72.8777;
+            if (!Double.isFinite(rLat) || rLat < -90.0 || rLat > 90.0) {
+                throw new TomatoException(ErrorCode.VALIDATION_FAILED, "lat must be between -90 and 90");
+            }
+            if (!Double.isFinite(rLng) || rLng < -180.0 || rLng > 180.0) {
+                throw new TomatoException(ErrorCode.VALIDATION_FAILED, "lng must be between -180 and 180");
+            }
+        }
+
         String email = normalizeEmail(rawEmail);
         UUID id = ids.newId();
         String hash = passwordEncoder.encode(password);
@@ -64,10 +80,15 @@ public class AuthService {
                 ),
                 email
         );
-        if (rows.isEmpty() || !passwordEncoder.matches(password, rows.getFirst().passwordHash())) {
+        if (rows.isEmpty()) {
+            // Equalize BCrypt work factor to prevent email-existence timing oracle.
+            passwordEncoder.matches(password, dummyHash);
             throw new TomatoException(ErrorCode.UNAUTHENTICATED, "Invalid email or password");
         }
         UserRow user = rows.getFirst();
+        if (!passwordEncoder.matches(password, user.passwordHash())) {
+            throw new TomatoException(ErrorCode.UNAUTHENTICATED, "Invalid email or password");
+        }
         return new AuthResult(user.id(), user.role(), jwtService.mint(user.id(), user.role()));
     }
 

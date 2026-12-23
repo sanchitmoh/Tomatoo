@@ -64,10 +64,14 @@ management:
 springdoc:
   swagger-ui:
     path: /docs
+    enabled: ${SPRINGDOC_ENABLED:false}
   api-docs:
     path: /v3/api-docs
+    enabled: ${SPRINGDOC_ENABLED:false}
 
 tomato:
+  security:
+    public-ops-endpoints: ${PUBLIC_OPS_ENDPOINTS:false}
   jwt:
     secret: ${JWT_SECRET}
     ttl-hours: 12
@@ -78,5 +82,8 @@ tomato:
     secret: ${WEBHOOK_SECRET:}
   support:
     anthropic-model: ${ANTHROPIC_MODEL:claude-haiku-5-5}
+    anthropic-api-key: ${ANTHROPIC_API_KEY:}
   dispatch:
     schedulers-enabled: ${DISPATCH_SCHEDULERS_ENABLED:true}
+  ordering:
+    allow-client-prices: ${ALLOW_CLIENT_PRICES:false}

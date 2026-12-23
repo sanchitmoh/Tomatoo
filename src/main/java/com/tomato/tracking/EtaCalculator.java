@@ -74,6 +74,42 @@ public class EtaCalculator {
     }
 
     /**
+     * Compute batched ETA for a later order when the rider carries multiple orders.
+     * Visits stops in assigned_at order, including all remaining stops of earlier orders.
+     */
+    public int computeBatchedEta(double riderLat, double riderLng, List<BatchedStopOrder> orderedStops, List<TrailPoint> trail) {
+        if (orderedStops == null || orderedStops.isEmpty()) {
+            return 0;
+        }
+        double speed = estimateSpeed(trail);
+        double curLat = riderLat;
+        double curLng = riderLng;
+        double totalSeconds = 0.0;
+
+        for (BatchedStopOrder stop : orderedStops) {
+            if (!"PICKED_UP".equals(stop.status())) {
+                double toPickup = haversineMeters(curLat, curLng, stop.pickupLat(), stop.pickupLng());
+                totalSeconds += (DETOUR_FACTOR * toPickup / speed) + HANDOVER_SECONDS;
+                curLat = stop.pickupLat();
+                curLng = stop.pickupLng();
+            }
+            double toDrop = haversineMeters(curLat, curLng, stop.dropLat(), stop.dropLng());
+            totalSeconds += DETOUR_FACTOR * toDrop / speed;
+            curLat = stop.dropLat();
+            curLng = stop.dropLng();
+        }
+        return (int) Math.round(totalSeconds);
+    }
+
+    public record BatchedStopOrder(
+            String status,
+            double pickupLat,
+            double pickupLng,
+            double dropLat,
+            double dropLng
+    ) {}
+
+    /**
      * Smooth ETA with exponential moving average.
      * @param newRaw newly computed raw ETA
      * @param prevSmoothed previously smoothed ETA
@@ -112,7 +148,8 @@ public class EtaCalculator {
             TrailPoint prev = trail.get(i - 1);
             TrailPoint curr = trail.get(i);
             double dist = haversineMeters(prev.lat(), prev.lng(), curr.lat(), curr.lng());
-            long time = curr.ts() - prev.ts();
+            // LocationStore uses LPUSH so LRANGE returns newest-first (decreasing ts).
+            long time = Math.abs(curr.ts() - prev.ts());
             if (time > 0) {
                 totalDistance += dist;
                 totalTime += time;

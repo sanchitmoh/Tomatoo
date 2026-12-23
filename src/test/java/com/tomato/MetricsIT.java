@@ -10,7 +10,10 @@ import org.springframework.test.context.TestPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@TestPropertySource(properties = "management.prometheus.metrics.export.enabled=true")
+@TestPropertySource(properties = {
+        "management.prometheus.metrics.export.enabled=true",
+        "tomato.security.public-ops-endpoints=true"
+})
 class MetricsIT extends IntegrationTestBase {
 
     @Autowired
