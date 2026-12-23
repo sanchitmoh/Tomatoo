@@ -1,14 +1,21 @@
 package com.tomato.tracking;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tomato.common.Clock;
+import com.tomato.common.ErrorCode;
+import com.tomato.common.TomatoException;
+import com.tomato.common.TomatoMetrics;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -22,6 +29,9 @@ public class SseRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(SseRegistry.class);
     private static final int QUEUE_CAPACITY = 8;
+    private static final int MAX_TOTAL_CONNECTIONS = 10_000;
+    private static final int MAX_CONNECTIONS_PER_ORDER = 100;
+    private static final long EMITTER_TIMEOUT_MS = 1_800_000L; // 30 minutes; clients auto-reconnect
     private static final long HEARTBEAT_INTERVAL_MS = 15_000;
     private static final int RANDOMIZED_RETRY_MIN_SECONDS = 3;
     private static final int RANDOMIZED_RETRY_MAX_SECONDS = 10;
@@ -31,17 +41,53 @@ public class SseRegistry {
     private final ScheduledExecutorService heartbeatExecutor;
     private final AtomicInteger connectionCount = new AtomicInteger(0);
     private final Random random = new Random();
+    private final TomatoMetrics metrics;
+    private final Clock clock;
 
+    @Autowired
+    public SseRegistry(ObjectMapper objectMapper, TomatoMetrics metrics, Clock clock) {
+        this.objectMapper = objectMapper;
+        this.metrics = metrics;
+        this.clock = clock;
+        this.heartbeatExecutor = createHeartbeatExecutor();
+    }
+
+    /**
+     * Unit-test constructor using a standalone MeterRegistry.
+     */
     public SseRegistry(ObjectMapper objectMapper, MeterRegistry meterRegistry) {
         this.objectMapper = objectMapper;
-        this.heartbeatExecutor = Executors.newScheduledThreadPool(1, r -> {
+        this.metrics = null;
+        this.clock = null;
+        this.heartbeatExecutor = createHeartbeatExecutor();
+        Gauge.builder("sse_connections", connectionCount, AtomicInteger::get)
+                .description("Number of active SSE connections")
+                .register(meterRegistry);
+    }
+
+    private ScheduledExecutorService createHeartbeatExecutor() {
+        return Executors.newScheduledThreadPool(1, r -> {
             Thread t = new Thread(r, "sse-heartbeat");
             t.setDaemon(true);
             return t;
         });
-        Gauge.builder("sse_connections", connectionCount, AtomicInteger::get)
-                .description("Number of active SSE connections")
-                .register(meterRegistry);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        heartbeatExecutor.shutdownNow();
+        for (var entry : Set.copyOf(streams.entrySet())) {
+            UUID orderId = entry.getKey();
+            for (StreamSlot slot : Set.copyOf(entry.getValue())) {
+                try {
+                    slot.emitter.complete();
+                } catch (Exception ignored) {
+                    // Already closed
+                } finally {
+                    closeSlot(orderId, slot);
+                }
+            }
+        }
     }
 
     /**
@@ -49,12 +95,20 @@ public class SseRegistry {
      * Returns an SseEmitter that sends randomized retry hint on connect.
      */
     public SseEmitter register(UUID orderId, TrackEvent snapshot) {
-        SseEmitter emitter = new SseEmitter(0L); // No timeout, managed manually
+        if (connectionCount.get() >= MAX_TOTAL_CONNECTIONS) {
+            throw new TomatoException(ErrorCode.RATE_LIMITED, "Too many active tracking streams");
+        }
+        Set<StreamSlot> existing = streams.get(orderId);
+        if (existing != null && existing.size() >= MAX_CONNECTIONS_PER_ORDER) {
+            throw new TomatoException(ErrorCode.RATE_LIMITED, "Too many active tracking streams for this order");
+        }
+
+        SseEmitter emitter = new SseEmitter(EMITTER_TIMEOUT_MS);
         ArrayBlockingQueue<TrackEvent> queue = new ArrayBlockingQueue<>(QUEUE_CAPACITY);
         StreamSlot slot = new StreamSlot(emitter, queue);
 
         streams.computeIfAbsent(orderId, k -> ConcurrentHashMap.newKeySet()).add(slot);
-        connectionCount.incrementAndGet();
+        updateConnectionGauge(connectionCount.incrementAndGet());
 
         // Schedule heartbeat
         ScheduledFuture<?> heartbeat = heartbeatExecutor.scheduleAtFixedRate(
@@ -75,7 +129,10 @@ public class SseRegistry {
         // Send snapshot with randomized retry hint
         try {
             int retrySeconds = RANDOMIZED_RETRY_MIN_SECONDS + random.nextInt(RANDOMIZED_RETRY_MAX_SECONDS - RANDOMIZED_RETRY_MIN_SECONDS + 1);
-            emitter.send(SseEmitter.event().reconnectTime(retrySeconds * 1000L).data(snapshot));
+            emitter.send(SseEmitter.event()
+                    .id(String.valueOf(snapshot.seq()))
+                    .reconnectTime(retrySeconds * 1000L)
+                    .data(snapshot));
         } catch (IOException | IllegalStateException e) {
             log.warn("Failed to send snapshot for order {}: {}", orderId, e.getMessage());
             closeSlot(orderId, slot);
@@ -132,7 +189,13 @@ public class SseRegistry {
                     break;
                 }
                 try {
-                    slot.emitter.send(SseEmitter.event().data(event));
+                    slot.emitter.send(SseEmitter.event()
+                            .id(String.valueOf(event.seq()))
+                            .data(event));
+                    if (metrics != null && clock != null && event.emittedAtMs() > 0) {
+                        long lagMs = Math.max(0L, clock.now().toEpochMilli() - event.emittedAtMs());
+                        metrics.sseEventLagTimer.record(Duration.ofMillis(lagMs));
+                    }
                 } catch (IOException | IllegalStateException e) {
                     log.debug("Closing stream for order {}: {}", orderId, e.getMessage());
                     closeSlot(orderId, slot);
@@ -201,7 +264,13 @@ public class SseRegistry {
                 streams.remove(orderId);
             }
         }
-        connectionCount.decrementAndGet();
+        updateConnectionGauge(connectionCount.decrementAndGet());
+    }
+
+    private void updateConnectionGauge(int count) {
+        if (metrics != null) {
+            metrics.setSseConnections(Math.max(0, count));
+        }
     }
 
     private static final class StreamSlot {

@@ -21,6 +21,7 @@ import java.util.List;
 public class SignatureVerifier {
 
     private static final long MAX_SKEW_SECONDS = 300L;
+    private static final int MAX_V1_SIGNATURES = 4;
     private static final String HMAC_ALG = "HmacSHA256";
 
     private final WebhookProperties properties;
@@ -39,7 +40,8 @@ public class SignatureVerifier {
         ParsedSignature parsed = parseHeader(signatureHeader);
 
         long nowEpochSec = clock.now().getEpochSecond();
-        if (Math.abs(nowEpochSec - parsed.timestamp()) > MAX_SKEW_SECONDS) {
+        if (parsed.timestamp() < nowEpochSec - MAX_SKEW_SECONDS
+                || parsed.timestamp() > nowEpochSec + MAX_SKEW_SECONDS) {
             throw new TomatoException(ErrorCode.STALE_WEBHOOK, "Webhook timestamp is outside the 5-minute window");
         }
 
@@ -77,6 +79,9 @@ public class SignatureVerifier {
                     throw new TomatoException(ErrorCode.BAD_SIGNATURE, "Malformed webhook timestamp");
                 }
             } else if ("v1".equals(key) && !value.isEmpty()) {
+                if (v1Values.size() >= MAX_V1_SIGNATURES) {
+                    throw new TomatoException(ErrorCode.BAD_SIGNATURE, "Too many webhook signature entries");
+                }
                 v1Values.add(value);
             }
         }

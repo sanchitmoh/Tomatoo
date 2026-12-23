@@ -1,14 +1,21 @@
+# Tomato Live - Local Development Environment
+# For production deployment, use managed PostgreSQL and Redis services
+# and set environment variables via your hosting platform (Render, Railway, Fly, etc.)
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: tomato
-      POSTGRES_USER: tomato
-      POSTGRES_PASSWORD: tomato_local_dev_only
+      # Local development credentials only - NOT for production
+      POSTGRES_DB: ${POSTGRES_DB:-tomato}
+      POSTGRES_USER: ${POSTGRES_USER:-tomato}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tomato_local_dev_only}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tomato} -d ${POSTGRES_DB:-tomato}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -16,7 +23,9 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -26,19 +35,33 @@ services:
   app:
     build: .
     ports:
-      - "8080:8080"
+      - "${APP_PORT:-8080}:8080"
     environment:
-      DATABASE_URL: jdbc:postgresql://postgres:5432/tomato
-      DATABASE_USERNAME: tomato
-      DATABASE_PASSWORD: tomato_local_dev_only
+      # Database configuration
+      DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-tomato}
+      DATABASE_USERNAME: ${POSTGRES_USER:-tomato}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-tomato_local_dev_only}
+      
+      # Redis configuration
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET}
-      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+      
+      # Security - REQUIRED: Set these in your .env file
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required - generate with: openssl rand -base64 32}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?WEBHOOK_SECRET is required - set to whsec_local_dev for testing}
+      
+      # Optional configuration
       EVAL_ENABLED: ${EVAL_ENABLED:-false}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      DISPATCH_SCHEDULERS_ENABLED: ${DISPATCH_SCHEDULERS_ENABLED:-true}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local

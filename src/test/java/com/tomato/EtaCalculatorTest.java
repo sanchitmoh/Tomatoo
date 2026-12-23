@@ -199,4 +199,29 @@ class EtaCalculatorTest {
     void shouldEmitEtaWhenPrevIsNull() {
         assertThat(calculator.shouldEmitEta(300, null)).isTrue();
     }
+
+    @Test
+    void estimatesSpeedFromNewestFirstRedisLpushTrail() {
+        // LocationStore uses LPUSH, so LRANGE 0 5 returns newest timestamp first.
+        // Move ~153 m in 50 s -> ~3.06 m/s (slower than default 5.0 m/s).
+        List<EtaCalculator.TrailPoint> newestFirst = List.of(
+                new EtaCalculator.TrailPoint(19.0770, 72.8787, 60_000L),
+                new EtaCalculator.TrailPoint(19.0760, 72.8777, 10_000L)
+        );
+        int etaWithSlowTrail = calculator.computePickedUpEta(19.0770, 72.8787, 19.0870, 72.8887, newestFirst);
+        int etaDefaultSpeed = calculator.computePickedUpEta(19.0770, 72.8787, 19.0870, 72.8887, List.of());
+        // Slower measured speed must yield a strictly larger ETA than default 5.0 m/s.
+        assertThat(etaWithSlowTrail).isGreaterThan(etaDefaultSpeed);
+    }
+
+    @Test
+    void computeBatchedEtaIncludesEarlierOrderStops() {
+        var order1 = new EtaCalculator.BatchedStopOrder("PICKED_UP", 19.0760, 72.8777, 19.0860, 72.8877);
+        var order2 = new EtaCalculator.BatchedStopOrder("READY", 19.0780, 72.8790, 19.0920, 72.8930);
+
+        int directOrder2 = calculator.computeAssignedEta(19.0760, 72.8777, 19.0780, 72.8790, 19.0920, 72.8930, List.of());
+        int batchedOrder2 = calculator.computeBatchedEta(19.0760, 72.8777, List.of(order1, order2), List.of());
+
+        assertThat(batchedOrder2).isGreaterThan(directOrder2);
+    }
 }

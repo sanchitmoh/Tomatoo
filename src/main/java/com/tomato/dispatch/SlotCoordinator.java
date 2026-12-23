@@ -29,14 +29,14 @@ public class SlotCoordinator {
      * Moves an ACCEPTED offer for the order to COMPLETED and releases the rider's slot.
      */
     public Optional<UUID> onOrderDelivered(UUID orderId) {
-        return endOfferForOrder(orderId, "COMPLETED", "status = 'ACCEPTED'");
+        return endOfferForOrder(orderId, "COMPLETED", false);
     }
 
     /**
      * Moves any live offer (PENDING or ACCEPTED) for the order to CANCELLED and releases its slot.
      */
     public Optional<UUID> onOrderCancelled(UUID orderId) {
-        return endOfferForOrder(orderId, "CANCELLED", "status IN ('PENDING', 'ACCEPTED')");
+        return endOfferForOrder(orderId, "CANCELLED", true);
     }
 
     /**
@@ -70,9 +70,12 @@ public class SlotCoordinator {
         return Optional.of(orderId);
     }
 
-    private Optional<UUID> endOfferForOrder(UUID orderId, String newStatus, String whereClause) {
+    private Optional<UUID> endOfferForOrder(UUID orderId, String newStatus, boolean includePending) {
+        String sql = includePending
+                ? "UPDATE offers SET status = ?, responded_at = now() WHERE order_id = ? AND status IN ('PENDING', 'ACCEPTED') RETURNING rider_id"
+                : "UPDATE offers SET status = ?, responded_at = now() WHERE order_id = ? AND status = 'ACCEPTED' RETURNING rider_id";
         List<UUID> riderIds = jdbc.query(
-                "UPDATE offers SET status = ?, responded_at = now() WHERE order_id = ? AND " + whereClause + " RETURNING rider_id",
+                sql,
                 (rs, i) -> rs.getObject("rider_id", UUID.class),
                 newStatus, orderId
         );

@@ -69,4 +69,29 @@ class OrderRequestParserTest {
                 .extracting(e -> ((TomatoException) e).code())
                 .isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
+
+    @Test
+    void authoritativeModeAcceptsMenuItemIdAndRejectsClientPrices() throws Exception {
+        OrderRequestParser strictParser = new OrderRequestParser(false);
+        UUID rid = UUID.randomUUID();
+        UUID menuItemId = UUID.randomUUID();
+
+        var validCatalog = mapper.readTree("""
+                { "restaurant_id": "%s",
+                  "items": [ { "menu_item_id": "%s", "qty": 2 } ],
+                  "delivery": { "lat": 19.08, "lng": 72.88 } }""".formatted(rid, menuItemId));
+        var parsed = strictParser.parse(validCatalog);
+        assertThat(parsed.items()).hasSize(1);
+        assertThat(parsed.items().getFirst().menuItemId()).isEqualTo(menuItemId);
+        assertThat(parsed.items().getFirst().qty()).isEqualTo(2);
+
+        var legacyClientPrice = mapper.readTree("""
+                { "restaurant_id": "%s",
+                  "items": [ { "name": "Masala Dosa", "qty": 1, "price": 1 } ],
+                  "delivery": { "lat": 19.08, "lng": 72.88 } }""".formatted(rid));
+        assertThatThrownBy(() -> strictParser.parse(legacyClientPrice))
+                .isInstanceOf(TomatoException.class)
+                .extracting(e -> ((TomatoException) e).code())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
 }

@@ -1,6 +1,7 @@
 package com.tomato.common;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -28,8 +29,10 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             JwtAuthenticationFilter jwtFilter,
+            ObjectProvider<RateLimitFilter> rateLimitFilter,
             ObjectMapper objectMapper,
-            @Value("${tomato.eval.enabled:false}") boolean evalEnabled
+            @Value("${tomato.eval.enabled:false}") boolean evalEnabled,
+            @Value("${tomato.security.public-ops-endpoints:false}") boolean publicOpsEndpoints
     ) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
@@ -52,15 +55,28 @@ public class SecurityConfig {
                             "/api/auth/**",
                             "/api/payments/webhook",
                             "/api/orders/*/track",
-                            "/docs",
-                            "/docs/**",
-                            "/swagger-ui/**",
-                            "/swagger-ui.html",
-                            "/v3/api-docs/**",
                             "/actuator/health",
-                            "/actuator/health/**",
-                            "/actuator/prometheus"
+                            "/actuator/health/**"
                     ).permitAll();
+                    if (publicOpsEndpoints) {
+                        auth.requestMatchers(
+                                "/docs",
+                                "/docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/v3/api-docs/**",
+                                "/actuator/prometheus"
+                        ).permitAll();
+                    } else {
+                        auth.requestMatchers(
+                                "/docs",
+                                "/docs/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/v3/api-docs/**",
+                                "/actuator/prometheus"
+                        ).hasRole("ADMIN");
+                    }
                     if (evalEnabled) {
                         auth.requestMatchers("/api/eval/actors").permitAll();
                     }
@@ -68,6 +84,8 @@ public class SecurityConfig {
                     auth.anyRequest().authenticated();
                 })
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
+
+        rateLimitFilter.ifAvailable(rl -> http.addFilterAfter(rl, JwtAuthenticationFilter.class));
 
         return http.build();
     }

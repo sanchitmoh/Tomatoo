@@ -6,6 +6,8 @@ import com.tomato.common.ErrorCode;
 import com.tomato.common.IdGenerator;
 import com.tomato.common.Role;
 import com.tomato.common.TomatoException;
+import com.tomato.tracking.TrackBus;
+import com.tomato.tracking.TrackEvent;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,19 +26,22 @@ public class OrderService {
     private final IdempotencyRepository idempotency;
     private final OrderStateMachine stateMachine;
     private final IdGenerator ids;
+    private final TrackBus trackBus;
 
     public OrderService(JdbcTemplate jdbc,
                         TransactionTemplate tx,
                         OrderRequestParser parser,
                         IdempotencyRepository idempotency,
                         OrderStateMachine stateMachine,
-                        IdGenerator ids) {
+                        IdGenerator ids,
+                        TrackBus trackBus) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.parser = parser;
         this.idempotency = idempotency;
         this.stateMachine = stateMachine;
         this.ids = ids;
+        this.trackBus = trackBus;
     }
 
     public CreateOrderResult createOrder(AuthenticatedActor actor, String idempotencyKey, JsonNode rawBody) {
@@ -68,16 +73,18 @@ public class OrderService {
         double pickupLat = coords.getFirst()[0];
         double pickupLng = coords.getFirst()[1];
 
+        ResolvedOrderPricing pricing = resolvePricing(parsed);
+
         UUID orderId = ids.newId();
         boolean inserted = Boolean.TRUE.equals(tx.execute(status -> {
             jdbc.update("""
                     INSERT INTO orders (id, customer_id, restaurant_id, status, payment_status, total,
                                         pickup_lat, pickup_lng, drop_lat, drop_lng)
                     VALUES (?, ?, ?, 'PLACED', 'PENDING', ?, ?, ?, ?, ?)""",
-                    orderId, actor.id(), parsed.restaurantId(), parsed.total(),
+                    orderId, actor.id(), parsed.restaurantId(), pricing.total(),
                     pickupLat, pickupLng, parsed.dropLat(), parsed.dropLng()
             );
-            for (var item : parsed.items()) {
+            for (var item : pricing.items()) {
                 jdbc.update(
                         "INSERT INTO order_items (order_id, line_no, name, qty, unit_price) VALUES (?, ?, ?, ?, ?)",
                         orderId, item.lineNo(), item.name(), item.qty(), item.unitPrice()
@@ -143,6 +150,9 @@ public class OrderService {
     }
 
     private OrderView loadOrderViewOrNull(UUID orderId) {
+        Integer etaSeconds = trackBus.lastEvent(orderId)
+                .map(TrackEvent::etaSeconds)
+                .orElse(null);
         var rows = jdbc.query(
                 """
                 SELECT id, customer_id, restaurant_id, status, payment_status, total,
@@ -162,6 +172,7 @@ public class OrderService {
                         rs.getDouble("drop_lat"),
                         rs.getDouble("drop_lng"),
                         rs.getObject("rider_id", UUID.class),
+                        etaSeconds,
                         rs.getString("cancelled_by"),
                         rs.getString("cancel_reason"),
                         toInstant(rs.getTimestamp("created_at")),
@@ -193,6 +204,52 @@ public class OrderService {
     private Instant toInstant(Timestamp ts) {
         return ts != null ? ts.toInstant() : null;
     }
+
+    private ResolvedOrderPricing resolvePricing(OrderRequestParser.ParsedOrderRequest parsed) {
+        boolean hasCatalogItems = parsed.items().stream().anyMatch(i -> i.menuItemId() != null);
+        if (!hasCatalogItems) {
+            return new ResolvedOrderPricing(parsed.items(), parsed.total());
+        }
+
+        List<OrderRequestParser.ParsedItem> resolved = new java.util.ArrayList<>(parsed.items().size());
+        long total = 0L;
+        try {
+            for (var item : parsed.items()) {
+                if (item.menuItemId() == null) {
+                    resolved.add(item);
+                    total = Math.addExact(total, Math.multiplyExact((long) item.qty(), item.unitPrice()));
+                    continue;
+                }
+                var rows = jdbc.query(
+                        """
+                        SELECT name, price_paise FROM menu_items
+                        WHERE id = ? AND restaurant_id = ? AND active = true""",
+                        (rs, i) -> new Object[]{rs.getString("name"), rs.getLong("price_paise")},
+                        item.menuItemId(), parsed.restaurantId()
+                );
+                if (rows.isEmpty()) {
+                    throw new TomatoException(ErrorCode.NOT_FOUND, "Menu item not found or inactive: " + item.menuItemId());
+                }
+                String name = (String) rows.getFirst()[0];
+                long unitPrice = (long) rows.getFirst()[1];
+                resolved.add(new OrderRequestParser.ParsedItem(item.lineNo(), item.menuItemId(), name, item.qty(), unitPrice));
+                total = Math.addExact(total, Math.multiplyExact((long) item.qty(), unitPrice));
+            }
+        } catch (ArithmeticException ex) {
+            throw new TomatoException(ErrorCode.VALIDATION_FAILED, "Order total overflows supported range");
+        }
+
+        if (total <= 0) {
+            throw new TomatoException(ErrorCode.VALIDATION_FAILED, "Order total must be greater than 0");
+        }
+        if (parsed.clientTotal() != null && parsed.clientTotal() != total) {
+            throw new TomatoException(ErrorCode.VALIDATION_FAILED,
+                    "Client total does not match authoritative menu total (" + total + ")");
+        }
+        return new ResolvedOrderPricing(resolved, total);
+    }
+
+    private record ResolvedOrderPricing(List<OrderRequestParser.ParsedItem> items, long total) {}
 
     public record CreateOrderResult(OrderView order, boolean replayed) {}
 }

@@ -83,7 +83,15 @@ class TrackLatencyAndMetricsIT extends IntegrationTestBase {
 
     @Test
     void metricsAppearInPrometheus() {
-        String prometheusText = rest.getForObject("/actuator/prometheus", String.class);
+        var admin = Phase2TestFixtures.createAdmin(jdbc, jwt);
+        var headers = new org.springframework.http.HttpHeaders();
+        headers.setBearerAuth(admin.token());
+        String prometheusText = rest.exchange(
+                "/actuator/prometheus",
+                org.springframework.http.HttpMethod.GET,
+                new org.springframework.http.HttpEntity<>(headers),
+                String.class
+        ).getBody();
         assertThat(prometheusText).isNotNull();
         
         // Check for expected metrics

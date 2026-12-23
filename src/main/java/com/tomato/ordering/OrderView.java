@@ -16,6 +16,7 @@ public record OrderView(
         double dropLat,
         double dropLng,
         UUID riderId,
+        Integer etaSeconds,
         String cancelledBy,
         String cancelReason,
         Instant createdAt,

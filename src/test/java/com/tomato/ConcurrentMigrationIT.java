@@ -42,8 +42,8 @@ class ConcurrentMigrationIT {
                             .migrationsExecuted;
                 });
                 start.countDown();
-                // Exactly one instance executed V1; the other waited on Flyway's advisory lock and executed 0.
-                assertThat(f1.get() + f2.get()).isEqualTo(1);
+                // Exactly one instance executed V1 + V2 + V3 + V4 (4 migrations); the other waited on Flyway's advisory lock and executed 0.
+                assertThat(f1.get() + f2.get()).isEqualTo(4);
             }
         }
     }

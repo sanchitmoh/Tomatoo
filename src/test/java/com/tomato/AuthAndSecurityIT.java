@@ -76,6 +76,18 @@ class AuthAndSecurityIT extends IntegrationTestBase {
     }
 
     @Test
+    void rejectsAdminSelfRegistration() {
+        String email = "evil-" + UUID.randomUUID() + "@tomato.test";
+        var signup = new AuthController.SignupRequest(email, "StrongPass!123", "EvilAdmin", Role.ADMIN, null, null);
+        ResponseEntity<String> res = rest.postForEntity("/api/auth/signup", signup, String.class);
+        assertThat(res.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(res.getBody()).contains("FORBIDDEN");
+
+        Integer count = jdbc.queryForObject("SELECT count(*) FROM users WHERE email = ?", Integer.class, email);
+        assertThat(count).isZero();
+    }
+
+    @Test
     void echoesCallerRequestId() {
         HttpHeaders headers = new HttpHeaders();
         headers.set("X-Request-Id", "req-trace-12345");

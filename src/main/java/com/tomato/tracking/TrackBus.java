@@ -126,7 +126,7 @@ public class TrackBus {
         return seq;
     }
 
-    private Optional<TrackEvent.RiderSnapshot> getRiderPosition(UUID riderId) {
+    public Optional<TrackEvent.RiderSnapshot> getRiderPosition(UUID riderId) {
         try {
             var geoPos = redis.opsForGeo().position("geo:riders", riderId.toString());
             if (geoPos == null || geoPos.isEmpty() || geoPos.get(0) == null) {

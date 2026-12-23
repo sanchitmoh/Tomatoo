@@ -114,11 +114,13 @@ public class LocationService {
             return false;
         }
 
-        // Compute ETA based on lifecycle stage
-        Integer newEta = computeEta(order, riderId, lat, lng);
-        
-        // Load trail for speed estimation
-        List<EtaCalculator.TrailPoint> trail = loadTrail(riderId);
+        // Compute ETA based on lifecycle stage (including earlier batched stops in assigned_at order)
+        Integer newEta = computeEta(orderId, order, riderId, lat, lng);
+
+        // Persist first_eta_seconds once so DelayClassifier can detect > 10 min ETA slip.
+        if (newEta != null && newEta > 0) {
+            jdbc.update("UPDATE orders SET first_eta_seconds = COALESCE(first_eta_seconds, ?) WHERE id = ?", newEta, orderId);
+        }
         
         // Smooth ETA if previous exists
         Integer smoothedEta = newEta;
@@ -136,9 +138,45 @@ public class LocationService {
         return true;
     }
 
-    private Integer computeEta(OrderDetails order, UUID riderId, double riderLat, double riderLng) {
+    private Integer computeEta(UUID orderId, OrderDetails order, UUID riderId, double riderLat, double riderLng) {
         List<EtaCalculator.TrailPoint> trail = loadTrail(riderId);
-        
+
+        if ("DELIVERED".equals(order.status) || "CANCELLED".equals(order.status)) {
+            return 0;
+        }
+
+        // If rider holds multiple active orders, visit stops in assigned_at order up through this order.
+        if (order.riderId != null && order.riderId.equals(riderId)
+                && ("READY".equals(order.status) || "PICKED_UP".equals(order.status))) {
+            List<Map.Entry<UUID, EtaCalculator.BatchedStopOrder>> active = jdbc.query(
+                    """
+                    SELECT id, status, pickup_lat, pickup_lng, drop_lat, drop_lng
+                    FROM orders
+                    WHERE rider_id = ? AND status IN ('READY', 'PICKED_UP')
+                    ORDER BY assigned_at ASC NULLS LAST, created_at ASC""",
+                    (rs, i) -> Map.entry(
+                            rs.getObject("id", UUID.class),
+                            new EtaCalculator.BatchedStopOrder(
+                                    rs.getString("status"),
+                                    rs.getDouble("pickup_lat"),
+                                    rs.getDouble("pickup_lng"),
+                                    rs.getDouble("drop_lat"),
+                                    rs.getDouble("drop_lng")
+                            )
+                    ),
+                    riderId
+            );
+            if (active.size() > 1) {
+                List<EtaCalculator.BatchedStopOrder> sequence = new ArrayList<>();
+                for (var entry : active) {
+                    sequence.add(entry.getValue());
+                    if (entry.getKey().equals(orderId)) {
+                        return etaCalculator.computeBatchedEta(riderLat, riderLng, sequence, trail);
+                    }
+                }
+            }
+        }
+
         return switch (order.status) {
             case "PICKED_UP" -> etaCalculator.computePickedUpEta(riderLat, riderLng, order.dropLat, order.dropLng, trail);
             case "READY" -> {
@@ -150,7 +188,6 @@ public class LocationService {
                 }
             }
             case "ACCEPTED" -> etaCalculator.computeUnassignedEta(order.pickupLat, order.pickupLng, order.dropLat, order.dropLng, order.acceptedAt);
-            case "DELIVERED", "CANCELLED" -> 0;
             default -> null;
         };
     }

@@ -1,5 +1,6 @@
 package com.tomato.ordering;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tomato.common.AuthenticatedActor;
 import com.tomato.common.ErrorCode;
 import com.tomato.common.Role;
@@ -38,17 +39,20 @@ public class OrderStateMachine {
     private final ActiveOrderIndex activeOrderIndex;
     private final StringRedisTemplate redis;
     private final TrackBus trackBus;
+    private final ObjectMapper objectMapper;
 
     public OrderStateMachine(JdbcTemplate jdbc,
                              SlotCoordinator slotCoordinator,
                              ActiveOrderIndex activeOrderIndex,
                              StringRedisTemplate redis,
-                             TrackBus trackBus) {
+                             TrackBus trackBus,
+                             ObjectMapper objectMapper) {
         this.jdbc = jdbc;
         this.slotCoordinator = slotCoordinator;
         this.activeOrderIndex = activeOrderIndex;
         this.redis = redis;
         this.trackBus = trackBus;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -128,9 +132,7 @@ public class OrderStateMachine {
                         }));
             }
             String eventType = "ORDER_" + to.name();
-            String dataJson = (reason != null && !reason.isBlank())
-                    ? "{\"reason\":\"" + reason.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}"
-                    : "{}";
+            String dataJson = serializeReasonJson(reason);
             jdbc.update(
                     "INSERT INTO order_events (order_id, type, actor, data) VALUES (?, ?, ?, ?::jsonb)",
                     orderId, eventType, actor.role().value() + ":" + actor.id(), dataJson
@@ -248,7 +250,8 @@ public class OrderStateMachine {
         OrderRow current = loadOrderOr404(orderId);
         boolean ownsResource = ownsOrder(current, actor);
         if (!ownsResource) {
-            throw new TomatoException(ErrorCode.FORBIDDEN, "Not allowed to transition this order");
+            // Return 404 for foreign orders so IDs cannot be probed (consistent with OrderService.getOrder).
+            throw new TomatoException(ErrorCode.NOT_FOUND, "Order not found");
         }
         if (current.status() == to) {
             return new TransitionResult(orderId, to, true);
@@ -294,6 +297,17 @@ public class OrderStateMachine {
             throw new TomatoException(ErrorCode.NOT_FOUND, "Order not found");
         }
         return rows.getFirst();
+    }
+
+    private String serializeReasonJson(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return "{}";
+        }
+        try {
+            return objectMapper.writeValueAsString(Map.of("reason", reason));
+        } catch (Exception ex) {
+            throw new IllegalStateException("Unable to serialize event reason", ex);
+        }
     }
 
     private UUID loadRiderId(UUID orderId) {
