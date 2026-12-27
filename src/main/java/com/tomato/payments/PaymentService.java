@@ -136,11 +136,15 @@ public class PaymentService {
                 throw new TomatoException(ErrorCode.VALIDATION_FAILED, "Webhook body must be a JSON object");
             }
             String eventId = textOf(root, "event_id", "eventId", "id");
-            String orderIdRaw = textOf(root, "order_id", "orderId");
-            JsonNode amountNode = root.has("amount") ? root.get("amount") : null;
+            JsonNode source = (root.has("data") && root.get("data").isObject()) ? root.get("data") : root;
+            String orderIdRaw = textOf(source, "order_id", "orderId");
+            if (orderIdRaw == null) {
+                orderIdRaw = textOf(root, "order_id", "orderId");
+            }
+            JsonNode amountNode = source.has("amount") ? source.get("amount") : root.get("amount");
             if (eventId == null || eventId.isBlank() || orderIdRaw == null || orderIdRaw.isBlank()
                     || amountNode == null || !amountNode.isIntegralNumber()) {
-                throw new TomatoException(ErrorCode.VALIDATION_FAILED, "Webhook requires event_id, order_id, and integer amount");
+                throw new TomatoException(ErrorCode.VALIDATION_FAILED, "Webhook requires event_id/id, order_id, and integer amount");
             }
             return new WebhookPayload(eventId.trim(), UUID.fromString(orderIdRaw.trim()), amountNode.asLong());
         } catch (TomatoException ex) {
