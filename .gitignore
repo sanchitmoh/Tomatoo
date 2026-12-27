@@ -30,5 +30,8 @@ test-output.txt
 # Code review graph cache
 .code-review-graph/
 
+# Local helper scripts
+/scripts/
+
 # Included Rules file
 .clinerules
