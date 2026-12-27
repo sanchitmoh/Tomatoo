@@ -5,7 +5,7 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: ${DATABASE_URL}
+    url: ${DATABASE_URL:jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:tomato}}
     username: ${DATABASE_USERNAME:tomato}
     password: ${DATABASE_PASSWORD}
     hikari:
@@ -81,9 +81,11 @@ tomato:
   webhook:
     secret: ${WEBHOOK_SECRET:}
   support:
-    anthropic-model: ${ANTHROPIC_MODEL:claude-haiku-5-5}
-    anthropic-api-key: ${ANTHROPIC_API_KEY:}
+    openrouter-model: ${OPENROUTER_MODEL:openai/gpt-4o-mini}
+    openrouter-api-key: ${OPENROUTER_API_KEY:}
   dispatch:
     schedulers-enabled: ${DISPATCH_SCHEDULERS_ENABLED:true}
   ordering:
     allow-client-prices: ${ALLOW_CLIENT_PRICES:false}
+  rate-limit:
+    enabled: ${TOMATO_RATE_LIMIT_ENABLED:true}

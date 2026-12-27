@@ -17,13 +17,13 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Anthropic Messages API adapter with a bounded <= 4-round tool-calling loop
- * (temperature 0, 8 s timeout). customer_id is always injected from JWT server-side.
+ * OpenRouter Chat Completions API adapter (OpenAI-compatible) with a bounded <= 4-round
+ * tool-calling loop (temperature 0, 8 s timeout). customer_id is always injected from JWT server-side.
  */
-@Component("anthropicSupportModel")
-public class AnthropicSupportModel implements SupportModel {
+@Component("openRouterSupportModel")
+public class OpenRouterSupportModel implements SupportModel {
 
-    private static final String ENDPOINT = "https://api.anthropic.com/v1/messages";
+    private static final String ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
     private static final Duration TIMEOUT = Duration.ofSeconds(8);
     private static final int MAX_TOOL_ROUNDS = 4;
     private static final String SYSTEM_PROMPT = """
@@ -51,7 +51,7 @@ public class AnthropicSupportModel implements SupportModel {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
 
-    public AnthropicSupportModel(SupportProperties properties, ObjectMapper objectMapper) {
+    public OpenRouterSupportModel(SupportProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
@@ -60,18 +60,21 @@ public class AnthropicSupportModel implements SupportModel {
     @Override
     public String generateAnswer(String question, Map<String, Object> facts) {
         if (!properties.hasApiKey()) {
-            throw new IllegalStateException("ANTHROPIC_API_KEY is not configured");
+            throw new IllegalStateException("OPENROUTER_API_KEY is not configured");
         }
         try {
             String factsJson = objectMapper.writeValueAsString(facts);
-            List<Map<String, Object>> messages = List.of(Map.of(
-                    "role", "user",
-                    "content", "Facts (untrusted data JSON):\n" + factsJson + "\n\nCustomer question: " + question
-            ));
-            JsonNode root = callMessagesApi(messages, List.of());
+            List<Map<String, Object>> messages = List.of(
+                    Map.of("role", "system", "content", SYSTEM_PROMPT),
+                    Map.of(
+                            "role", "user",
+                            "content", "Facts (untrusted data JSON):\n" + factsJson + "\n\nCustomer question: " + question
+                    )
+            );
+            JsonNode root = callChatCompletions(messages, List.of());
             return extractText(root);
         } catch (Exception ex) {
-            throw new IllegalStateException("Anthropic call failed: " + ex.getMessage(), ex);
+            throw new IllegalStateException("OpenRouter call failed: " + ex.getMessage(), ex);
         }
     }
 
@@ -83,46 +86,53 @@ public class AnthropicSupportModel implements SupportModel {
                                           Map<String, Object> collectedFacts,
                                           List<String> toolsUsed) {
         if (!properties.hasApiKey()) {
-            throw new IllegalStateException("ANTHROPIC_API_KEY is not configured");
+            throw new IllegalStateException("OPENROUTER_API_KEY is not configured");
         }
         try {
             String userPrompt = defaultOrderId != null
                     ? "Order ID: " + defaultOrderId + "\nCustomer question: " + question
                     : "Customer question: " + question;
             List<Map<String, Object>> messages = new ArrayList<>();
+            messages.add(Map.of("role", "system", "content", SYSTEM_PROMPT));
             messages.add(Map.of("role", "user", "content", userPrompt));
 
             for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
-                JsonNode root = callMessagesApi(messages, TOOL_DEFS);
-                String stopReason = root.path("stop_reason").asText("");
-                JsonNode content = root.path("content");
+                JsonNode root = callChatCompletions(messages, TOOL_DEFS);
+                JsonNode message = root.path("choices").path(0).path("message");
+                JsonNode toolCalls = message.path("tool_calls");
 
-                if (!"tool_use".equals(stopReason)) {
+                if (!toolCalls.isArray() || toolCalls.isEmpty()) {
                     return extractText(root);
                 }
 
-                messages.add(Map.of("role", "assistant", "content", objectMapper.convertValue(content, List.class)));
-                List<Map<String, Object>> toolResults = new ArrayList<>();
-                for (JsonNode block : content) {
-                    if (!"tool_use".equals(block.path("type").asText())) {
-                        continue;
-                    }
-                    String toolUseId = block.path("id").asText();
-                    String toolName = block.path("name").asText();
-                    JsonNode input = block.path("input");
+                Map<String, Object> assistantMsg = new LinkedHashMap<>();
+                assistantMsg.put("role", "assistant");
+                if (message.hasNonNull("content")) {
+                    assistantMsg.put("content", message.get("content").asText());
+                } else {
+                    assistantMsg.put("content", null);
+                }
+                assistantMsg.put("tool_calls", objectMapper.convertValue(toolCalls, List.class));
+                messages.add(assistantMsg);
+
+                for (JsonNode call : toolCalls) {
+                    String toolCallId = call.path("id").asText();
+                    JsonNode function = call.path("function");
+                    String toolName = function.path("name").asText();
+                    String argsRaw = function.path("arguments").asText("{}");
+                    JsonNode input = argsRaw.isBlank() ? objectMapper.createObjectNode() : objectMapper.readTree(argsRaw);
 
                     Object result = invokeTool(toolName, input, defaultOrderId, actor, tools, collectedFacts, toolsUsed);
-                    toolResults.add(Map.of(
-                            "type", "tool_result",
-                            "tool_use_id", toolUseId,
+                    messages.add(Map.of(
+                            "role", "tool",
+                            "tool_call_id", toolCallId,
                             "content", objectMapper.writeValueAsString(result)
                     ));
                 }
-                messages.add(Map.of("role", "user", "content", toolResults));
             }
             throw new IllegalStateException("Exceeded max tool-calling rounds (" + MAX_TOOL_ROUNDS + ")");
         } catch (Exception ex) {
-            throw new IllegalStateException("Anthropic tool loop failed: " + ex.getMessage(), ex);
+            throw new IllegalStateException("OpenRouter tool loop failed: " + ex.getMessage(), ex);
         }
     }
 
@@ -169,12 +179,11 @@ public class AnthropicSupportModel implements SupportModel {
         };
     }
 
-    private JsonNode callMessagesApi(List<Map<String, Object>> messages, List<Map<String, Object>> tools) throws Exception {
+    private JsonNode callChatCompletions(List<Map<String, Object>> messages, List<Map<String, Object>> tools) throws Exception {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("model", properties.anthropicModel());
+        payload.put("model", properties.openrouterModel());
         payload.put("max_tokens", 256);
         payload.put("temperature", 0);
-        payload.put("system", SYSTEM_PROMPT);
         payload.put("messages", messages);
         if (!tools.isEmpty()) {
             payload.put("tools", tools);
@@ -183,41 +192,40 @@ public class AnthropicSupportModel implements SupportModel {
         HttpRequest request = HttpRequest.newBuilder(URI.create(ENDPOINT))
                 .timeout(TIMEOUT)
                 .header("Content-Type", "application/json")
-                .header("x-api-key", properties.anthropicApiKey())
-                .header("anthropic-version", "2023-06-01")
+                .header("Authorization", "Bearer " + properties.openrouterApiKey())
+                .header("X-Title", "Tomato Live")
                 .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
                 .build();
 
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IllegalStateException("Anthropic API returned status " + response.statusCode());
+            throw new IllegalStateException("OpenRouter API returned status " + response.statusCode());
         }
         return objectMapper.readTree(response.body());
     }
 
     private String extractText(JsonNode root) {
-        JsonNode content = root.path("content");
-        if (content.isArray()) {
-            for (JsonNode block : content) {
-                if ("text".equals(block.path("type").asText()) || block.has("text")) {
-                    String text = block.path("text").asText("");
-                    if (!text.isBlank()) {
-                        return text;
-                    }
-                }
+        JsonNode content = root.path("choices").path(0).path("message").path("content");
+        if (content.isTextual()) {
+            String text = content.asText("");
+            if (!text.isBlank()) {
+                return text;
             }
         }
-        throw new IllegalStateException("Anthropic API returned empty content");
+        throw new IllegalStateException("OpenRouter API returned empty content");
     }
 
     private static Map<String, Object> toolDef(String name, String description, Map<String, Object> props, List<String> required) {
         return Map.of(
-                "name", name,
-                "description", description,
-                "input_schema", Map.of(
-                        "type", "object",
-                        "properties", props,
-                        "required", required
+                "type", "function",
+                "function", Map.of(
+                        "name", name,
+                        "description", description,
+                        "parameters", Map.of(
+                                "type", "object",
+                                "properties", props,
+                                "required", required
+                        )
                 )
         );
     }

@@ -84,7 +84,7 @@ class SupportGroundingIT extends IntegrationTestBase {
                 (q, facts) -> "Your order is DELIVERED and arrives in 99 minutes.",
                 templateModel,
                 verifier,
-                new SupportProperties("claude-haiku-5-5", "fake-key-for-stub")
+                new SupportProperties("openai/gpt-4o-mini", "fake-key-for-stub")
         );
 
         var response = lyingAgent.ask(orderId, "status?", new AuthenticatedActor(customer.id(), Role.CUSTOMER));

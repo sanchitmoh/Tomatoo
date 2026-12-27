@@ -11,12 +11,12 @@ class SupportPropertiesTest {
     void rejectsBlankModelId() {
         assertThatThrownBy(() -> new SupportProperties("  ", "key"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("ANTHROPIC_MODEL");
+                .hasMessageContaining("OPENROUTER_MODEL");
     }
 
     @Test
     void allowsBlankApiKeyForFallbackMode() {
-        var props = new SupportProperties("claude-haiku-5-5", "");
+        var props = new SupportProperties("openai/gpt-4o-mini", "");
         assertThat(props.hasApiKey()).isFalse();
     }
 }

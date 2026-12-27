@@ -3,7 +3,16 @@
 build/
 test-output.txt
 *.log
+
+# Environment files - NEVER commit secrets!
 .env
+.env.local
+.env.*.local
+.env.production
+.env.staging
+.env.railway
+*.env
+!.env.example
 
 # Documentation and planning files (non-implementation)
 *.md

@@ -18,7 +18,7 @@ One modular monolith deployable with seven modules and strict ownership of table
 | `com.tomato.fleet` | `LocationStore` (7-cmd single-RTT Redis pipeline), `ActiveOrderIndex` (sentinel `"-"`, 24 h TTL, Postgres rebuild), `OfflineSweeper` |
 | `com.tomato.dispatch` | `SlotCoordinator` (single offer-end & slot-release owner), `CandidateFinder` (3→5→8 km widening, 2-min cooldown, batching bonus, surge mode), `DispatchWorker` (`SKIP LOCKED` + `LISTEN/NOTIFY`), `ExpirySweeper` (advisory lock `7001`), `SlotReconciler` |
 | `com.tomato.tracking` | `TrackBus` (single owner of `track:*`, 2 h TTLs), `TrackTicketService` (60 s single-use SSE tickets), `EtaCalculator`, `SseRegistry` (bounded queue of 8, virtual thread/stream, 15 s heartbeat) |
-| `com.tomato.support` | Deterministic `DelayClassifier` (9 rules), `DelayFlagJob`, caller-scoped `SupportTools`, `SupportModel` seam (Anthropic API + template fallback), `GroundingVerifier` |
+| `com.tomato.support` | Deterministic `DelayClassifier` (9 rules), `DelayFlagJob`, caller-scoped `SupportTools`, `SupportModel` seam (OpenRouter API + template fallback), `GroundingVerifier` |
 | `com.tomato.eval` | `POST /api/eval/actors` (active **only** when `EVAL_ENABLED=true`) |
 
 ---
@@ -63,8 +63,8 @@ One modular monolith deployable with seven modules and strict ownership of table
 | `JWT_SECRET` | yes | ≥ 32 bytes (256 bits) for HS256; **NO default in code** - generate with `openssl rand -base64 32` |
 | `WEBHOOK_SECRET` | yes | Comma-separated secrets for rotation; **NO default in code** - use `whsec_local_dev` for testing |
 | `EVAL_ENABLED` | no | Default `false`. Enables `POST /api/eval/actors` when `true` |
-| `ANTHROPIC_API_KEY` | no | Blank enables deterministic template fallback |
-| `ANTHROPIC_MODEL` | no | Default `claude-haiku-5-5` (validated non-blank at startup) |
+| `OPENROUTER_API_KEY` | no | Blank enables deterministic template fallback |
+| `OPENROUTER_MODEL` | no | Default `openai/gpt-4o-mini` (validated non-blank at startup) |
 | `DISPATCH_SCHEDULERS_ENABLED` | no | Default `true`. Set to `false` only for specific tests |
 
 **Security Note:** The application validates that `JWT_SECRET` and `WEBHOOK_SECRET` are set at startup and will fail to start if missing. Never commit actual secrets to version control - use `.env` file (already in `.gitignore`).
