@@ -17,6 +17,7 @@ test-output.txt
 # Documentation and planning files (non-implementation)
 *.md
 !README.md
+!architecture.md
 !.env.example
 
 # IDE and editor configurations
