@@ -53,7 +53,7 @@ public class EvalController {
         for (int i = 0; i < nCustomers; i++) {
             UUID id = ids.newId();
             jdbc.update("INSERT INTO users (id, role, name) VALUES (?, ?, ?)", id, Role.CUSTOMER.value(), "eval-customer-" + i);
-            customers.add(new ActorToken(id, jwtService.mint(id, Role.CUSTOMER), baseLat, baseLng));
+            customers.add(new ActorToken(id, jwtService.mint(id, Role.CUSTOMER), baseLat, baseLng, null));
         }
 
         List<ActorToken> restaurants = new ArrayList<>(nRestaurants);
@@ -64,7 +64,7 @@ public class EvalController {
             String name = "eval-restaurant-" + i;
             jdbc.update("INSERT INTO users (id, role, name) VALUES (?, ?, ?)", id, Role.RESTAURANT.value(), name);
             jdbc.update("INSERT INTO restaurants (id, name, lat, lng) VALUES (?, ?, ?, ?)", id, name, rLat, rLng);
-            restaurants.add(new ActorToken(id, jwtService.mint(id, Role.RESTAURANT), rLat, rLng));
+            restaurants.add(new ActorToken(id, jwtService.mint(id, Role.RESTAURANT), rLat, rLng, null));
         }
 
         List<ActorToken> riders = new ArrayList<>(nRiders);
@@ -72,12 +72,12 @@ public class EvalController {
             UUID id = ids.newId();
             jdbc.update("INSERT INTO users (id, role, name) VALUES (?, ?, ?)", id, Role.RIDER.value(), "eval-rider-" + i);
             jdbc.update("INSERT INTO riders (id, capacity, reserved) VALUES (?, ?, 0)", id, riderCapacity);
-            riders.add(new ActorToken(id, jwtService.mint(id, Role.RIDER), null, null));
+            riders.add(new ActorToken(id, jwtService.mint(id, Role.RIDER), null, null, riderCapacity));
         }
 
         UUID adminId = ids.newId();
         jdbc.update("INSERT INTO users (id, role, name) VALUES (?, ?, ?)", adminId, Role.ADMIN.value(), "eval-admin");
-        ActorToken admin = new ActorToken(adminId, jwtService.mint(adminId, Role.ADMIN), null, null);
+        ActorToken admin = new ActorToken(adminId, jwtService.mint(adminId, Role.ADMIN), null, null, null);
 
         return new EvalActorsResponse(customers, restaurants, riders, admin);
     }
@@ -97,7 +97,7 @@ public class EvalController {
             Near near
     ) {}
 
-    public record ActorToken(UUID id, String token, Double lat, Double lng) {}
+    public record ActorToken(UUID id, String token, Double lat, Double lng, Integer capacity) {}
 
     public record EvalActorsResponse(
             List<ActorToken> customers,

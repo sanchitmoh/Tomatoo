@@ -17,6 +17,7 @@ test-output.txt
 # Documentation and planning files (non-implementation)
 *.md
 !README.md
+!architecture.md
 !.env.example
 
 # IDE and editor configurations
@@ -29,6 +30,9 @@ test-output.txt
 
 # Code review graph cache
 .code-review-graph/
+
+# Local helper scripts
+/scripts/
 
 # Included Rules file
 .clinerules
