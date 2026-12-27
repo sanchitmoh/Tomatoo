@@ -3,24 +3,24 @@ package com.tomato.support;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Configuration for AI support. ANTHROPIC_MODEL is validated non-blank at startup.
- * If ANTHROPIC_API_KEY is blank, SupportAgent falls back cleanly to TemplateSupportModel.
+ * Configuration for AI support. OPENROUTER_MODEL is validated non-blank at startup.
+ * If OPENROUTER_API_KEY is blank, SupportAgent falls back cleanly to TemplateSupportModel.
  */
 @ConfigurationProperties(prefix = "tomato.support")
 public record SupportProperties(
-        String anthropicModel,
-        String anthropicApiKey
+        String openrouterModel,
+        String openrouterApiKey
 ) {
     public SupportProperties {
-        if (anthropicModel == null || anthropicModel.isBlank()) {
-            throw new IllegalArgumentException("ANTHROPIC_MODEL must be set and non-blank");
+        if (openrouterModel == null || openrouterModel.isBlank()) {
+            throw new IllegalArgumentException("OPENROUTER_MODEL must be set and non-blank");
         }
-        if (anthropicApiKey == null) {
-            anthropicApiKey = "";
+        if (openrouterApiKey == null) {
+            openrouterApiKey = "";
         }
     }
 
     public boolean hasApiKey() {
-        return !anthropicApiKey.isBlank();
+        return !openrouterApiKey.isBlank();
     }
 }

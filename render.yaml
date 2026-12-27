@@ -1,0 +1,85 @@
+# Render Blueprint for Tomato Live
+# Deploys Web Service (Docker), PostgreSQL 16, and Redis (Key Value)
+# connected over Render's private internal network.
+
+databases:
+  - name: tomato-live-db
+    databaseName: tomato
+    user: tomato
+    postgresMajorVersion: "16"
+    plan: starter
+    region: oregon
+
+services:
+  - type: keyvalue
+    name: tomato-live-redis
+    plan: starter
+    region: oregon
+    maxmemoryPolicy: noeviction
+    # Empty list restricts access strictly to Render's internal private network
+    ipAllowList: []
+
+  - type: web
+    name: tomato-live
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    region: oregon
+    healthCheckPath: /actuator/health
+    envVars:
+      # Internal Render PostgreSQL connection (JDBC built in application.yml)
+      - key: DB_HOST
+        fromDatabase:
+          name: tomato-live-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: tomato-live-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: tomato-live-db
+          property: database
+      - key: DATABASE_USERNAME
+        fromDatabase:
+          name: tomato-live-db
+          property: user
+      - key: DATABASE_PASSWORD
+        fromDatabase:
+          name: tomato-live-db
+          property: password
+
+      # Internal Render Redis connection (redis://red-xxx:6379)
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tomato-live-redis
+          property: connectionString
+
+      # Secrets (auto-generated once on Blueprint creation)
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        generateValue: true
+
+      # Production defaults
+      - key: PORT
+        value: "8080"
+      - key: EVAL_ENABLED
+        value: "false"
+      - key: SPRINGDOC_ENABLED
+        value: "false"
+      - key: PUBLIC_OPS_ENDPOINTS
+        value: "false"
+      - key: ALLOW_CLIENT_PRICES
+        value: "false"
+      - key: DISPATCH_SCHEDULERS_ENABLED
+        value: "true"
+      - key: TOMATO_RATE_LIMIT_ENABLED
+        value: "true"
+
+      # AI support via OpenRouter (set OPENROUTER_API_KEY in Render Dashboard; blank = template fallback)
+      - key: OPENROUTER_MODEL
+        value: openai/gpt-4o-mini
+      - key: OPENROUTER_API_KEY
+        sync: false

@@ -27,7 +27,7 @@ public class SupportAgent {
     private final SupportProperties properties;
 
     public SupportAgent(SupportTools tools,
-                        @Qualifier("anthropicSupportModel") SupportModel llmModel,
+                        @Qualifier("openRouterSupportModel") SupportModel llmModel,
                         @Qualifier("templateSupportModel") SupportModel templateModel,
                         GroundingVerifier verifier,
                         SupportProperties properties) {

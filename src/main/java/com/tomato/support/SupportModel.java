@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Seam #2 from Section 12: two real adapters — AnthropicSupportModel (LLM) and TemplateSupportModel (fallback).
+ * Seam #2 from Section 12: two real adapters — OpenRouterSupportModel (LLM) and TemplateSupportModel (fallback).
  */
 public interface SupportModel {
     String generateAnswer(String question, Map<String, Object> facts);
